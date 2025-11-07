@@ -201,9 +201,88 @@ Write-Host "OAuth with attachments example commented out - configure your Azure 
 
 
 # ============================================================================
-# Example 9: Secure credential storage using Windows Credential Manager
+# Example 9: OAuth with Certificate (Thumbprint)
 # ============================================================================
-Write-Host "`n=== Example 9: Secure Credential Storage ===" -ForegroundColor Green
+Write-Host "`n=== Example 9: OAuth with Certificate (Thumbprint) ===" -ForegroundColor Green
+
+# Certificate-based authentication is MORE SECURE than client secrets
+# The private key never leaves your system
+# See OAuth-Setup-Guide.md for certificate setup instructions
+
+$certThumbprint = "A1B2C3D4E5F6789012345678901234567890ABCD"  # Replace with your certificate thumbprint
+
+<#
+# First, verify the certificate is installed
+$cert = Get-ChildItem Cert:\CurrentUser\My\$certThumbprint
+if ($cert) {
+    Write-Host "Certificate found: $($cert.Subject)" -ForegroundColor Green
+    Write-Host "  Thumbprint: $($cert.Thumbprint)" -ForegroundColor Gray
+    Write-Host "  Expires: $($cert.NotAfter)" -ForegroundColor Gray
+    Write-Host "  Has Private Key: $($cert.HasPrivateKey)" -ForegroundColor Gray
+} else {
+    Write-Host "Certificate not found!" -ForegroundColor Red
+}
+
+# Send email using certificate thumbprint
+.\Send-ExchangeEmail.ps1 `
+    -From "sender@contoso.com" `
+    -To "recipient@example.com" `
+    -Subject "OAuth Certificate Test" `
+    -Body "This email was sent using OAuth 2.0 with certificate authentication (thumbprint)." `
+    -UseOAuth `
+    -TenantId $tenantId `
+    -ClientId $clientId `
+    -CertificateThumbprint $certThumbprint
+#>
+
+Write-Host "OAuth certificate example commented out - configure certificate first" -ForegroundColor Yellow
+
+
+# ============================================================================
+# Example 10: OAuth with Certificate (File Path)
+# ============================================================================
+Write-Host "`n=== Example 10: OAuth with Certificate (File Path) ===" -ForegroundColor Green
+
+# Using a certificate file (.pfx) instead of certificate store
+# Useful when certificate isn't installed in Windows certificate store
+
+$certPath = "C:\SecureCerts\EmailSenderApp.pfx"
+$certPassword = ConvertTo-SecureString "YourSecurePassword123!" -AsPlainText -Force
+
+<#
+# Verify certificate file exists
+if (Test-Path $certPath) {
+    Write-Host "Certificate file found: $certPath" -ForegroundColor Green
+
+    # Load and verify certificate
+    $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($certPath, $certPassword)
+    Write-Host "  Subject: $($cert.Subject)" -ForegroundColor Gray
+    Write-Host "  Thumbprint: $($cert.Thumbprint)" -ForegroundColor Gray
+    Write-Host "  Expires: $($cert.NotAfter)" -ForegroundColor Gray
+} else {
+    Write-Host "Certificate file not found!" -ForegroundColor Red
+}
+
+# Send email using certificate file
+.\Send-ExchangeEmail.ps1 `
+    -From "sender@contoso.com" `
+    -To "recipient@example.com" `
+    -Subject "OAuth Certificate File Test" `
+    -Body "This email was sent using OAuth 2.0 with certificate file authentication." `
+    -UseOAuth `
+    -TenantId $tenantId `
+    -ClientId $clientId `
+    -CertificatePath $certPath `
+    -CertificatePassword $certPassword
+#>
+
+Write-Host "OAuth certificate file example commented out - configure certificate first" -ForegroundColor Yellow
+
+
+# ============================================================================
+# Example 11: Secure credential storage using Windows Credential Manager
+# ============================================================================
+Write-Host "`n=== Example 11: Secure Credential Storage ===" -ForegroundColor Green
 
 # Install CredentialManager module if needed
 if (-not (Get-Module -ListAvailable -Name CredentialManager)) {
@@ -234,9 +313,9 @@ Write-Host "Credential Manager example commented out - uncomment to use" -Foregr
 
 
 # ============================================================================
-# Example 10: Batch sending with error handling
+# Example 12: Batch sending with error handling
 # ============================================================================
-Write-Host "`n=== Example 10: Batch Email Sending ===" -ForegroundColor Green
+Write-Host "`n=== Example 12: Batch Email Sending ===" -ForegroundColor Green
 
 $recipients = @(
     @{ Email = "user1@example.com"; Name = "John Doe" }
@@ -271,9 +350,9 @@ Write-Host "Batch sending example commented out - uncomment to use" -ForegroundC
 
 
 # ============================================================================
-# Example 11: Using with App Password (for MFA-enabled accounts)
+# Example 13: Using with App Password (for MFA-enabled accounts)
 # ============================================================================
-Write-Host "`n=== Example 11: Using App Password for MFA Accounts ===" -ForegroundColor Green
+Write-Host "`n=== Example 13: Using App Password for MFA Accounts ===" -ForegroundColor Green
 
 <#
 # If your account has MFA enabled, generate an App Password from:

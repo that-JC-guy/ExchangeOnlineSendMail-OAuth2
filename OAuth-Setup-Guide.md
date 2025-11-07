@@ -6,7 +6,9 @@ This guide walks you through setting up OAuth 2.0 authentication for sending ema
 1. [Prerequisites](#prerequisites)
 2. [Azure AD App Registration](#azure-ad-app-registration)
 3. [API Permissions Configuration](#api-permissions-configuration)
-4. [Client Secret Creation](#client-secret-creation)
+4. [Authentication Methods](#authentication-methods)
+   - 4a. [Client Secret Creation](#client-secret-creation)
+   - 4b. [Certificate-Based Authentication (Recommended)](#certificate-based-authentication-recommended)
 5. [Finding Your IDs](#finding-your-ids)
 6. [Testing OAuth Authentication](#testing-oauth-authentication)
 7. [Troubleshooting](#troubleshooting)
@@ -83,9 +85,13 @@ Microsoft Graph
 
 ---
 
-## Client Secret Creation
+## Authentication Methods
 
-### Step 6: Create a Client Secret
+You can authenticate with Azure AD using either a **Client Secret** (simpler) or a **Certificate** (more secure and recommended for production).
+
+### Client Secret Creation
+
+#### Step 6a: Create a Client Secret
 
 1. In your app registration, select **Certificates & secrets**
 2. Under **Client secrets**, click **+ New client secret**
@@ -95,7 +101,7 @@ Microsoft Graph
    - **Maximum**: 24 months
 5. Click **Add**
 
-### Step 7: Save the Secret Value
+#### Step 6b: Save the Secret Value
 
 **CRITICAL**: Copy the secret **Value** immediately. You cannot view it again!
 
@@ -103,6 +109,121 @@ Microsoft Graph
 - **Secret ID** (you don't need this)
 
 Store this securely - treat it like a password.
+
+---
+
+### Certificate-Based Authentication (Recommended)
+
+Certificate-based authentication is **more secure** than client secrets and is recommended for production environments.
+
+#### Benefits of Certificate Authentication
+
+- **More Secure**: Private key never leaves your system
+- **Longer Validity**: Certificates can be valid for years (vs 24 months max for secrets)
+- **No Secret Rotation**: Less maintenance overhead
+- **Compliance**: Required in many regulated industries
+- **Better Audit Trail**: Certificate usage is easier to track
+
+#### Step 7: Create a Self-Signed Certificate
+
+**Option A: PowerShell (Windows)**
+
+```powershell
+# Create a self-signed certificate
+$cert = New-SelfSignedCertificate `
+    -Subject "CN=EmailSenderApp" `
+    -CertStoreLocation "Cert:\CurrentUser\My" `
+    -KeyExportPolicy Exportable `
+    -KeySpec Signature `
+    -KeyLength 2048 `
+    -KeyAlgorithm RSA `
+    -HashAlgorithm SHA256 `
+    -NotAfter (Get-Date).AddYears(2)
+
+# Note the thumbprint
+$cert.Thumbprint
+# Example output: A1B2C3D4E5F6789012345678901234567890ABCD
+
+# Export certificate without private key (for Azure AD)
+$certPath = "C:\Certs\EmailSenderApp.cer"
+Export-Certificate -Cert $cert -FilePath $certPath
+
+# Export certificate with private key (for local use) - SECURE THIS FILE!
+$certPfxPath = "C:\Certs\EmailSenderApp.pfx"
+$certPassword = ConvertTo-SecureString -String "YourSecurePassword123!" -Force -AsPlainText
+Export-PfxCertificate -Cert $cert -FilePath $certPfxPath -Password $certPassword
+```
+
+**Option B: OpenSSL (Linux/Mac)**
+
+```bash
+# Create private key
+openssl genrsa -out emailapp.key 2048
+
+# Create certificate signing request
+openssl req -new -key emailapp.key -out emailapp.csr -subj "/CN=EmailSenderApp"
+
+# Create self-signed certificate (valid for 2 years)
+openssl x509 -req -days 730 -in emailapp.csr -signkey emailapp.key -out emailapp.crt
+
+# Create PFX file (for PowerShell use)
+openssl pkcs12 -export -out emailapp.pfx -inkey emailapp.key -in emailapp.crt -passout pass:YourSecurePassword123!
+
+# View certificate details
+openssl x509 -in emailapp.crt -text -noout
+```
+
+#### Step 8: Upload Certificate to Azure AD
+
+1. In your app registration, go to **Certificates & secrets**
+2. Click on the **Certificates** tab
+3. Click **Upload certificate**
+4. Select the **.cer** file (NOT the .pfx file - Azure only needs the public key)
+5. Add a description: "Email Sender Certificate"
+6. Click **Add**
+
+**Important**: You uploaded the public key (.cer) to Azure AD. Keep the private key (.pfx) secure on your system.
+
+#### Step 9: Verify Certificate Installation
+
+```powershell
+# View certificate in Windows Certificate Store
+Get-ChildItem Cert:\CurrentUser\My | Where-Object {$_.Subject -like "*EmailSenderApp*"}
+
+# Check certificate details
+$cert = Get-ChildItem Cert:\CurrentUser\My\A1B2C3D4E5F6... # Use your thumbprint
+$cert | Format-List Subject, Thumbprint, NotAfter, HasPrivateKey
+
+# Verify HasPrivateKey is True
+```
+
+#### Step 10: Secure Your Certificate Files
+
+**For .pfx files (contains private key)**:
+
+```powershell
+# Store in a secure location
+$securePath = "C:\SecureCerts"
+New-Item -Path $securePath -ItemType Directory -Force
+
+# Set restrictive permissions (Windows)
+$acl = Get-Acl $securePath
+$acl.SetAccessRuleProtection($true, $false)
+$accessRule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+    $env:USERNAME, "FullControl", "Allow"
+)
+$acl.SetAccessRule($accessRule)
+Set-Acl $securePath $acl
+
+# Move certificate
+Move-Item "C:\Certs\EmailSenderApp.pfx" $securePath
+```
+
+**Best Practices**:
+- Never commit .pfx files to source control
+- Use Azure Key Vault for production environments
+- Restrict file system permissions
+- Consider using HSM (Hardware Security Module) for enterprise deployments
 
 ---
 
@@ -133,12 +254,12 @@ Get-Mailbox -Identity "sender@contoso.com"
 
 ## Testing OAuth Authentication
 
-### Test 1: Client Credentials Flow
+### Test 1: Client Credentials Flow (Secret)
 
 Create a test script:
 
 ```powershell
-# OAuth-Test.ps1
+# OAuth-Secret-Test.ps1
 
 $tenantId = "your-tenant-id"
 $clientId = "your-client-id"
@@ -148,8 +269,8 @@ $senderEmail = "sender@contoso.com"
 .\Send-ExchangeEmail.ps1 `
     -From $senderEmail `
     -To "test@example.com" `
-    -Subject "OAuth Test - Client Credentials" `
-    -Body "This is a test email sent using OAuth 2.0 with client credentials flow." `
+    -Subject "OAuth Test - Client Secret" `
+    -Body "This is a test email sent using OAuth 2.0 with client secret." `
     -UseOAuth `
     -TenantId $tenantId `
     -ClientId $clientId `
@@ -158,10 +279,58 @@ $senderEmail = "sender@contoso.com"
 
 Run the script:
 ```powershell
-.\OAuth-Test.ps1
+.\OAuth-Secret-Test.ps1
 ```
 
-### Test 2: Device Code Flow
+### Test 2: Certificate Authentication (Thumbprint)
+
+Using a certificate from Windows Certificate Store:
+
+```powershell
+# OAuth-Cert-Thumbprint-Test.ps1
+
+$tenantId = "your-tenant-id"
+$clientId = "your-client-id"
+$certThumbprint = "A1B2C3D4E5F6789012345678901234567890ABCD"  # Your certificate thumbprint
+$senderEmail = "sender@contoso.com"
+
+.\Send-ExchangeEmail.ps1 `
+    -From $senderEmail `
+    -To "test@example.com" `
+    -Subject "OAuth Test - Certificate (Thumbprint)" `
+    -Body "This is a test email sent using OAuth 2.0 with certificate authentication." `
+    -UseOAuth `
+    -TenantId $tenantId `
+    -ClientId $clientId `
+    -CertificateThumbprint $certThumbprint
+```
+
+### Test 3: Certificate Authentication (File Path)
+
+Using a certificate file (.pfx):
+
+```powershell
+# OAuth-Cert-File-Test.ps1
+
+$tenantId = "your-tenant-id"
+$clientId = "your-client-id"
+$certPath = "C:\SecureCerts\EmailSenderApp.pfx"
+$certPassword = ConvertTo-SecureString "YourSecurePassword123!" -AsPlainText -Force
+$senderEmail = "sender@contoso.com"
+
+.\Send-ExchangeEmail.ps1 `
+    -From $senderEmail `
+    -To "test@example.com" `
+    -Subject "OAuth Test - Certificate (File)" `
+    -Body "This is a test email sent using OAuth 2.0 with certificate file." `
+    -UseOAuth `
+    -TenantId $tenantId `
+    -ClientId $clientId `
+    -CertificatePath $certPath `
+    -CertificatePassword $certPassword
+```
+
+### Test 4: Device Code Flow
 
 ```powershell
 # OAuth-DeviceCode-Test.ps1
@@ -267,6 +436,71 @@ Install-Module -Name MSAL.PS -Scope AllUsers -Force
 3. Choose **Application permissions** (NOT Delegated)
 4. Search for "Mail.Send"
 
+#### Issue 8: "Certificate with thumbprint 'XXX' not found"
+
+**Cause**: Certificate not in CurrentUser\My or LocalMachine\My store
+
+**Solution**:
+```powershell
+# List all certificates in personal stores
+Get-ChildItem Cert:\CurrentUser\My | Format-List Subject, Thumbprint
+Get-ChildItem Cert:\LocalMachine\My | Format-List Subject, Thumbprint
+
+# Import certificate if needed
+$certPath = "C:\Certs\EmailSenderApp.pfx"
+$certPassword = ConvertTo-SecureString "YourPassword" -AsPlainText -Force
+Import-PfxCertificate -FilePath $certPath -CertStoreLocation Cert:\CurrentUser\My -Password $certPassword
+```
+
+#### Issue 9: "Cannot find an overload for X509Certificate2"
+
+**Cause**: Certificate file doesn't exist or password is incorrect
+
+**Solution**:
+```powershell
+# Verify file exists
+Test-Path "C:\SecureCerts\EmailSenderApp.pfx"
+
+# Test certificate password
+$certPath = "C:\SecureCerts\EmailSenderApp.pfx"
+$certPassword = ConvertTo-SecureString "YourPassword" -AsPlainText -Force
+$cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($certPath, $certPassword)
+$cert | Format-List Subject, Thumbprint, NotAfter
+```
+
+#### Issue 10: "AADSTS700027: Client assertion contains an invalid signature"
+
+**Cause**: Certificate mismatch between Azure AD and local certificate
+
+**Solution**:
+1. Verify the certificate uploaded to Azure AD matches your local certificate
+2. Check certificate thumbprint:
+```powershell
+# Local certificate
+$cert = Get-ChildItem Cert:\CurrentUser\My\A1B2C3D4E5F6...
+$cert.Thumbprint
+
+# Compare with Azure AD portal: App registrations > Your app > Certificates & secrets > Certificates tab
+```
+3. Ensure the certificate hasn't expired
+4. Re-upload the .cer file to Azure AD if needed
+
+#### Issue 11: "The certificate does not have a private key"
+
+**Cause**: Certificate in store doesn't include private key
+
+**Solution**:
+```powershell
+# Check if certificate has private key
+$cert = Get-ChildItem Cert:\CurrentUser\My\A1B2C3D4E5F6...
+$cert.HasPrivateKey  # Should be True
+
+# If False, import the PFX file (which includes private key)
+$certPath = "C:\Certs\EmailSenderApp.pfx"
+$certPassword = ConvertTo-SecureString "YourPassword" -AsPlainText -Force
+Import-PfxCertificate -FilePath $certPath -CertStoreLocation Cert:\CurrentUser\My -Password $certPassword
+```
+
 ---
 
 ## Security Best Practices
@@ -325,17 +559,22 @@ Get-AzureADAuditSignInLogs -Filter "appId eq 'your-client-id'"
 
 ---
 
-## OAuth vs Basic Authentication Comparison
+## Authentication Methods Comparison
 
-| Feature | Basic Auth | OAuth 2.0 |
-|---------|-----------|-----------|
-| **Security** | Less secure (sends password) | More secure (token-based) |
-| **MFA Support** | Requires App Passwords | Native support |
-| **Expiration** | Password-based | Token auto-expires |
-| **Revocation** | Must change password | Revoke app access |
-| **Audit Trail** | Limited | Comprehensive |
-| **Microsoft Recommendation** | Deprecated | Recommended |
-| **Setup Complexity** | Simple | Moderate |
+| Feature | Basic Auth | OAuth (Secret) | OAuth (Certificate) |
+|---------|-----------|----------------|---------------------|
+| **Security** | Less secure | More secure | Most secure |
+| **MFA Support** | Requires App Passwords | Native support | Native support |
+| **Credential Type** | Password | Client Secret | X.509 Certificate |
+| **Max Validity** | Indefinite | 24 months | Years (custom) |
+| **Rotation Required** | Manual | Every 6-24 months | Every 1-3 years |
+| **Private Key Storage** | N/A | In code/config | Never leaves system |
+| **Revocation** | Must change password | Revoke app access | Revoke app/delete cert |
+| **Audit Trail** | Limited | Comprehensive | Comprehensive |
+| **Compliance** | Low | Medium | High |
+| **Microsoft Recommendation** | Deprecated | Acceptable | **Recommended** |
+| **Setup Complexity** | Simple | Moderate | Advanced |
+| **Best For** | Quick testing | Automation | Production/Enterprise |
 
 ---
 
@@ -351,12 +590,25 @@ Get-AzureADAuditSignInLogs -Filter "appId eq 'your-client-id'"
 ## Quick Reference Card
 
 ### Required Values Checklist
+
+**For OAuth with Client Secret:**
 - [ ] Tenant ID: `_________________________`
 - [ ] Client ID: `_________________________`
 - [ ] Client Secret: `_________________________`
 - [ ] Sender Email: `_________________________`
 
-### PowerShell Command Template
+**For OAuth with Certificate:**
+- [ ] Tenant ID: `_________________________`
+- [ ] Client ID: `_________________________`
+- [ ] Certificate Thumbprint: `_________________________`
+  *OR*
+- [ ] Certificate Path: `_________________________`
+- [ ] Certificate Password: `_________________________`
+- [ ] Sender Email: `_________________________`
+
+### PowerShell Command Templates
+
+**With Client Secret:**
 ```powershell
 .\Send-ExchangeEmail.ps1 `
     -From "sender@contoso.com" `
@@ -367,6 +619,35 @@ Get-AzureADAuditSignInLogs -Filter "appId eq 'your-client-id'"
     -TenantId "your-tenant-id" `
     -ClientId "your-client-id" `
     -ClientSecret "your-client-secret"
+```
+
+**With Certificate (Thumbprint):**
+```powershell
+.\Send-ExchangeEmail.ps1 `
+    -From "sender@contoso.com" `
+    -To "recipient@example.com" `
+    -Subject "Your Subject" `
+    -Body "Your message" `
+    -UseOAuth `
+    -TenantId "your-tenant-id" `
+    -ClientId "your-client-id" `
+    -CertificateThumbprint "A1B2C3D4E5F6..."
+```
+
+**With Certificate (File):**
+```powershell
+$certPassword = ConvertTo-SecureString "password" -AsPlainText -Force
+
+.\Send-ExchangeEmail.ps1 `
+    -From "sender@contoso.com" `
+    -To "recipient@example.com" `
+    -Subject "Your Subject" `
+    -Body "Your message" `
+    -UseOAuth `
+    -TenantId "your-tenant-id" `
+    -ClientId "your-client-id" `
+    -CertificatePath "C:\Certs\app.pfx" `
+    -CertificatePassword $certPassword
 ```
 
 ---

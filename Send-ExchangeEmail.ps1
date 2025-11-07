@@ -52,6 +52,15 @@
 .PARAMETER ClientSecret
     Azure AD Application Client Secret (required when using OAuth with client credentials flow)
 
+.PARAMETER CertificateThumbprint
+    Certificate thumbprint for certificate-based OAuth authentication (from local certificate store)
+
+.PARAMETER CertificatePath
+    Path to certificate file (.pfx or .cer) for certificate-based OAuth authentication
+
+.PARAMETER CertificatePassword
+    Password for certificate file (if using .pfx with password protection)
+
 .PARAMETER UseDeviceCode
     Switch to use device code flow instead of client credentials (interactive OAuth)
 
@@ -62,8 +71,16 @@
     .\Send-ExchangeEmail.ps1 -From "sender@contoso.com" -To "user1@example.com" -CC "manager@example.com" -Subject "Report" -Body "See attached" -Attachments "C:\Reports\monthly.pdf"
 
 .EXAMPLE
-    # Using OAuth 2.0 with Client Credentials
+    # Using OAuth 2.0 with Client Credentials (Secret)
     .\Send-ExchangeEmail.ps1 -From "sender@contoso.com" -To "recipient@example.com" -Subject "OAuth Test" -Body "Sent via OAuth" -UseOAuth -TenantId "your-tenant-id" -ClientId "your-client-id" -ClientSecret "your-secret"
+
+.EXAMPLE
+    # Using OAuth 2.0 with Certificate (Thumbprint)
+    .\Send-ExchangeEmail.ps1 -From "sender@contoso.com" -To "recipient@example.com" -Subject "OAuth Cert Test" -Body "Sent via OAuth with Certificate" -UseOAuth -TenantId "your-tenant-id" -ClientId "your-client-id" -CertificateThumbprint "A1B2C3D4E5F6..."
+
+.EXAMPLE
+    # Using OAuth 2.0 with Certificate File
+    .\Send-ExchangeEmail.ps1 -From "sender@contoso.com" -To "recipient@example.com" -Subject "Test" -Body "Hello" -UseOAuth -TenantId "your-tenant-id" -ClientId "your-client-id" -CertificatePath "C:\Certs\app-cert.pfx" -CertificatePassword (ConvertTo-SecureString "certpass" -AsPlainText -Force)
 
 .EXAMPLE
     # Using OAuth 2.0 with Device Code Flow (interactive)
@@ -118,6 +135,15 @@ param(
     [string]$ClientSecret,
 
     [Parameter(Mandatory = $false, ParameterSetName = 'OAuth')]
+    [string]$CertificateThumbprint,
+
+    [Parameter(Mandatory = $false, ParameterSetName = 'OAuth')]
+    [string]$CertificatePath,
+
+    [Parameter(Mandatory = $false, ParameterSetName = 'OAuth')]
+    [System.Security.SecureString]$CertificatePassword,
+
+    [Parameter(Mandatory = $false, ParameterSetName = 'OAuth')]
     [switch]$UseDeviceCode
 )
 
@@ -126,6 +152,9 @@ function Get-OAuthAccessToken {
         [string]$TenantId,
         [string]$ClientId,
         [string]$ClientSecret,
+        [string]$CertificateThumbprint,
+        [string]$CertificatePath,
+        [System.Security.SecureString]$CertificatePassword,
         [bool]$UseDeviceCode
     )
 
@@ -144,8 +173,42 @@ function Get-OAuthAccessToken {
             # Device Code Flow (interactive)
             Write-Host "Initiating device code authentication..." -ForegroundColor Cyan
             $token = Get-MsalToken -ClientId $ClientId -TenantId $TenantId -Scopes $scopes -DeviceCode
+        } elseif ($CertificateThumbprint) {
+            # Certificate-based authentication using thumbprint
+            Write-Host "Using certificate-based authentication (thumbprint)..." -ForegroundColor Cyan
+
+            # Get certificate from store
+            $cert = Get-ChildItem -Path Cert:\CurrentUser\My\$CertificateThumbprint -ErrorAction SilentlyContinue
+            if (-not $cert) {
+                $cert = Get-ChildItem -Path Cert:\LocalMachine\My\$CertificateThumbprint -ErrorAction SilentlyContinue
+            }
+
+            if (-not $cert) {
+                throw "Certificate with thumbprint '$CertificateThumbprint' not found in CurrentUser\My or LocalMachine\My"
+            }
+
+            Write-Host "  Certificate found: $($cert.Subject)" -ForegroundColor Gray
+            $token = Get-MsalToken -ClientId $ClientId -TenantId $TenantId -ClientCertificate $cert -Scopes $scopes
+        } elseif ($CertificatePath) {
+            # Certificate-based authentication using file
+            Write-Host "Using certificate-based authentication (file)..." -ForegroundColor Cyan
+
+            if (-not (Test-Path $CertificatePath)) {
+                throw "Certificate file not found: $CertificatePath"
+            }
+
+            # Load certificate from file
+            if ($CertificatePassword) {
+                $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($CertificatePath, $CertificatePassword)
+            } else {
+                $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($CertificatePath)
+            }
+
+            Write-Host "  Certificate loaded: $($cert.Subject)" -ForegroundColor Gray
+            $token = Get-MsalToken -ClientId $ClientId -TenantId $TenantId -ClientCertificate $cert -Scopes $scopes
         } else {
-            # Client Credentials Flow
+            # Client Credentials Flow with Secret
+            Write-Host "Using client secret authentication..." -ForegroundColor Cyan
             $secureSecret = ConvertTo-SecureString $ClientSecret -AsPlainText -Force
             $token = Get-MsalToken -ClientId $ClientId -TenantId $TenantId -ClientSecret $secureSecret -Scopes $scopes
         }
@@ -248,11 +311,24 @@ try {
         # OAuth 2.0 Authentication Flow
         Write-Host "Using OAuth 2.0 authentication..." -ForegroundColor Cyan
 
-        if (-not $ClientSecret -and -not $UseDeviceCode) {
-            throw "When using OAuth, you must provide either -ClientSecret or use -UseDeviceCode"
+        # Validate that at least one authentication method is provided
+        $authMethodCount = 0
+        if ($ClientSecret) { $authMethodCount++ }
+        if ($CertificateThumbprint) { $authMethodCount++ }
+        if ($CertificatePath) { $authMethodCount++ }
+        if ($UseDeviceCode) { $authMethodCount++ }
+
+        if ($authMethodCount -eq 0) {
+            throw "When using OAuth, you must provide one of: -ClientSecret, -CertificateThumbprint, -CertificatePath, or -UseDeviceCode"
         }
 
-        $accessToken = Get-OAuthAccessToken -TenantId $TenantId -ClientId $ClientId -ClientSecret $ClientSecret -UseDeviceCode:$UseDeviceCode
+        if ($authMethodCount -gt 1) {
+            throw "Please provide only ONE OAuth authentication method: -ClientSecret, -CertificateThumbprint, -CertificatePath, or -UseDeviceCode"
+        }
+
+        $accessToken = Get-OAuthAccessToken -TenantId $TenantId -ClientId $ClientId -ClientSecret $ClientSecret `
+            -CertificateThumbprint $CertificateThumbprint -CertificatePath $CertificatePath `
+            -CertificatePassword $CertificatePassword -UseDeviceCode:$UseDeviceCode
 
         Write-Host "Sending email via Microsoft Graph API..." -ForegroundColor Yellow
         Write-Host "  From: $From" -ForegroundColor Gray
@@ -338,11 +414,22 @@ try {
     Write-Host "Error sending email: $($_.Exception.Message)" -ForegroundColor Red
 
     # Provide helpful troubleshooting information
-    if ($_.Exception.Message -match "authentication|credentials") {
+    if ($_.Exception.Message -match "authentication|credentials|certificate") {
         Write-Host "`nTroubleshooting tips:" -ForegroundColor Yellow
-        Write-Host "  - Verify the username and password are correct" -ForegroundColor Gray
-        Write-Host "  - Check if the account has SMTP AUTH enabled in Exchange Online" -ForegroundColor Gray
-        Write-Host "  - If using MFA, you may need to use an App Password or OAuth" -ForegroundColor Gray
+        if ($UseOAuth) {
+            if ($CertificateThumbprint -or $CertificatePath) {
+                Write-Host "  - Verify the certificate is valid and not expired" -ForegroundColor Gray
+                Write-Host "  - Ensure the certificate is uploaded to Azure AD app registration" -ForegroundColor Gray
+                Write-Host "  - Check that the certificate includes the private key" -ForegroundColor Gray
+            } else {
+                Write-Host "  - Verify Tenant ID, Client ID, and Client Secret are correct" -ForegroundColor Gray
+                Write-Host "  - Ensure admin consent is granted for Mail.Send permission" -ForegroundColor Gray
+            }
+        } else {
+            Write-Host "  - Verify the username and password are correct" -ForegroundColor Gray
+            Write-Host "  - Check if the account has SMTP AUTH enabled in Exchange Online" -ForegroundColor Gray
+            Write-Host "  - If using MFA, you may need to use an App Password or OAuth" -ForegroundColor Gray
+        }
     }
 
     throw

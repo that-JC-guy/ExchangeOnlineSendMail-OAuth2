@@ -108,19 +108,49 @@ function Get-TestConfiguration {
         $config.TenantId = Read-Host "Enter Azure AD Tenant ID"
         $config.ClientId = Read-Host "Enter Application (Client) ID"
 
-        Write-Host "`nOAuth Flow Options:" -ForegroundColor Yellow
-        Write-Host "  1. Client Credentials (requires secret)"
-        Write-Host "  2. Device Code (interactive)"
+        Write-Host "`nOAuth Credential Options:" -ForegroundColor Yellow
+        Write-Host "  1. Client Secret"
+        Write-Host "  2. Certificate (Thumbprint)"
+        Write-Host "  3. Certificate (File Path)"
+        Write-Host "  4. Device Code (interactive)"
 
-        $flowChoice = Read-Host "Select OAuth flow (1 or 2)"
+        $flowChoice = Read-Host "Select OAuth credential type (1-4)"
 
-        if ($flowChoice -eq "1") {
-            $config.ClientSecret = Read-Host "Enter Client Secret" -AsSecureString
-            $config.ClientSecret = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto(
-                [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($config.ClientSecret)
-            )
-        } else {
-            $config.UseDeviceCode = $true
+        switch ($flowChoice) {
+            "1" {
+                # Client Secret
+                $config.ClientSecret = Read-Host "Enter Client Secret" -AsSecureString
+                $config.ClientSecret = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto(
+                    [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($config.ClientSecret)
+                )
+            }
+            "2" {
+                # Certificate Thumbprint
+                Write-Host "`nListing available certificates in CurrentUser\My:" -ForegroundColor Cyan
+                Get-ChildItem Cert:\CurrentUser\My | Format-Table Subject, Thumbprint, NotAfter -AutoSize
+                $config.CertificateThumbprint = Read-Host "Enter Certificate Thumbprint"
+            }
+            "3" {
+                # Certificate File
+                $config.CertificatePath = Read-Host "Enter Certificate File Path (e.g., C:\Certs\app.pfx)"
+                if (Test-Path $config.CertificatePath) {
+                    Write-Host "Certificate file found" -ForegroundColor Green
+                    $needsPassword = Read-Host "Does the certificate have a password? (y/n)"
+                    if ($needsPassword -eq "y" -or $needsPassword -eq "Y") {
+                        $config.CertificatePassword = Read-Host "Enter Certificate Password" -AsSecureString
+                    }
+                } else {
+                    Write-Host "Warning: Certificate file not found at $($config.CertificatePath)" -ForegroundColor Yellow
+                }
+            }
+            "4" {
+                # Device Code
+                $config.UseDeviceCode = $true
+            }
+            default {
+                Write-Host "Invalid choice, defaulting to Device Code" -ForegroundColor Yellow
+                $config.UseDeviceCode = $true
+            }
         }
     } else {
         $config.UseOAuth = $false
@@ -142,7 +172,14 @@ Test Details:
 - Sent: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
 - From: $($Config.From)
 - To: $($Config.To)
-- Authentication: $(if ($Config.UseOAuth) { 'OAuth 2.0' } else { 'Basic Auth' })
+- Authentication: $(
+    if ($Config.UseOAuth) {
+        if ($Config.CertificateThumbprint) { 'OAuth 2.0 (Certificate - Thumbprint)' }
+        elseif ($Config.CertificatePath) { 'OAuth 2.0 (Certificate - File)' }
+        elseif ($Config.UseDeviceCode) { 'OAuth 2.0 (Device Code)' }
+        else { 'OAuth 2.0 (Client Secret)' }
+    } else { 'Basic Auth' }
+)
 - PowerShell Version: $($PSVersionTable.PSVersion)
 - Script Location: $PSScriptRoot
 
@@ -166,6 +203,13 @@ If you received this email, your configuration is working correctly!
 
             if ($Config.UseDeviceCode) {
                 $params.UseDeviceCode = $true
+            } elseif ($Config.CertificateThumbprint) {
+                $params.CertificateThumbprint = $Config.CertificateThumbprint
+            } elseif ($Config.CertificatePath) {
+                $params.CertificatePath = $Config.CertificatePath
+                if ($Config.CertificatePassword) {
+                    $params.CertificatePassword = $Config.CertificatePassword
+                }
             } else {
                 $params.ClientSecret = $Config.ClientSecret
             }
@@ -191,8 +235,16 @@ If you received this email, your configuration is working correctly!
         } else {
             Write-Host "  1. Verify Azure AD app registration is complete" -ForegroundColor Gray
             Write-Host "  2. Check that admin consent is granted for Mail.Send permission" -ForegroundColor Gray
-            Write-Host "  3. Verify Tenant ID, Client ID, and Client Secret are correct" -ForegroundColor Gray
-            Write-Host "  4. Review OAuth-Setup-Guide.md for detailed instructions" -ForegroundColor Gray
+
+            if ($Config.CertificateThumbprint -or $Config.CertificatePath) {
+                Write-Host "  3. Verify the certificate is valid and not expired" -ForegroundColor Gray
+                Write-Host "  4. Ensure the certificate is uploaded to Azure AD app registration" -ForegroundColor Gray
+                Write-Host "  5. Check that the certificate includes the private key (HasPrivateKey = True)" -ForegroundColor Gray
+            } else {
+                Write-Host "  3. Verify Tenant ID, Client ID, and Client Secret are correct" -ForegroundColor Gray
+            }
+
+            Write-Host "  Review OAuth-Setup-Guide.md for detailed instructions" -ForegroundColor Gray
         }
 
         return $false

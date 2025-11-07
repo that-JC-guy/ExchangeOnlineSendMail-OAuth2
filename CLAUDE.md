@@ -20,8 +20,10 @@ The main script (`Send-ExchangeEmail.ps1`) uses PowerShell parameter sets to han
 2. **OAuth Parameter Set**: Uses Microsoft Graph API (`/users/{from}/sendMail` endpoint)
    - Does NOT use SMTP when OAuth is enabled (important architectural decision)
    - Requires MSAL.PS module for token acquisition
-   - Supports two OAuth flows:
-     - Client Credentials Flow: Non-interactive, requires ClientSecret
+   - Supports four OAuth credential types:
+     - Client Secret: Non-interactive, requires secret string
+     - Certificate (Thumbprint): Non-interactive, uses cert from Windows cert store (RECOMMENDED)
+     - Certificate (File Path): Non-interactive, loads cert from .pfx file (RECOMMENDED)
      - Device Code Flow: Interactive, requires user to authenticate via browser
 
 **Critical Implementation Detail**: OAuth mode bypasses SMTP entirely and uses Graph API because .NET's `System.Net.Mail.SmtpClient` doesn't support XOAUTH2. This means attachments, recipients, and message formatting are handled differently in OAuth mode (JSON payload vs SMTP protocol).
@@ -71,11 +73,27 @@ Send-QuickEmail -To "user@example.com" -Subject "Test" -Body "Hello"
 .\Send-ExchangeEmail.ps1 -From "sender@contoso.com" -To "recipient@example.com" -Subject "Test" -Body "Hello"
 ```
 
-### Send with OAuth (Client Credentials)
+### Send with OAuth (Client Secret)
 ```powershell
 .\Send-ExchangeEmail.ps1 -From "sender@contoso.com" -To "recipient@example.com" `
     -Subject "Test" -Body "Hello" -UseOAuth `
     -TenantId "tenant-id" -ClientId "client-id" -ClientSecret "secret"
+```
+
+### Send with OAuth (Certificate Thumbprint) - RECOMMENDED
+```powershell
+.\Send-ExchangeEmail.ps1 -From "sender@contoso.com" -To "recipient@example.com" `
+    -Subject "Test" -Body "Hello" -UseOAuth `
+    -TenantId "tenant-id" -ClientId "client-id" -CertificateThumbprint "A1B2C3D4..."
+```
+
+### Send with OAuth (Certificate File)
+```powershell
+$certPassword = ConvertTo-SecureString "password" -AsPlainText -Force
+.\Send-ExchangeEmail.ps1 -From "sender@contoso.com" -To "recipient@example.com" `
+    -Subject "Test" -Body "Hello" -UseOAuth `
+    -TenantId "tenant-id" -ClientId "client-id" `
+    -CertificatePath "C:\Certs\app.pfx" -CertificatePassword $certPassword
 ```
 
 ### Send with Attachments
@@ -98,10 +116,25 @@ Before OAuth can work, these Azure AD steps must be completed:
 1. **App Registration**: Create app in Azure AD portal
 2. **API Permissions**: Add `Mail.Send` (Application permission, not Delegated)
 3. **Admin Consent**: Grant tenant-wide consent
-4. **Client Secret**: Create and securely store
+4. **Credential Setup**: Choose ONE of the following:
+   - **Client Secret**: Create in Certificates & secrets (expires in 6-24 months)
+   - **Certificate**: Upload .cer file to Azure AD (RECOMMENDED - more secure, longer validity)
 
 **Required Permission**: `Mail.Send` (Application) - allows sending as any user
 **Graph API Endpoint**: `https://graph.microsoft.com/v1.0/users/{userPrincipalName}/sendMail`
+
+### Certificate Authentication (Recommended)
+
+Certificate-based auth is more secure than client secrets:
+- Private key never leaves your system
+- Longer validity period (years vs months)
+- No secret rotation headaches
+- Required for many compliance frameworks
+
+**Certificate Setup**:
+1. Create self-signed cert: `New-SelfSignedCertificate -Subject "CN=EmailApp" -CertStoreLocation Cert:\CurrentUser\My`
+2. Export public key (.cer) and upload to Azure AD app
+3. Use thumbprint or export .pfx with private key for script
 
 See `OAuth-Setup-Guide.md` for detailed step-by-step instructions.
 
@@ -165,12 +198,18 @@ Basic Auth uses .NET `System.Net.Mail` namespace:
 - config.ps1 (contains credentials/secrets)
 - credential.xml (encrypted PSCredential)
 - *.enc files (encrypted secrets)
+- *.pfx files (certificates with private keys)
 
 **Secure credential storage options** (in order of security):
-1. Azure Key Vault (enterprise)
-2. Windows Credential Manager (CredentialManager module)
-3. Encrypted XML (Export-Clixml)
-4. Environment variables (for CI/CD)
+1. **Certificate-based OAuth** (RECOMMENDED for production)
+   - Private key stays on system (or in HSM)
+   - No secrets in config files
+   - Upload only public key (.cer) to Azure AD
+2. Azure Key Vault (enterprise)
+3. Windows Credential Manager (CredentialManager module)
+4. Encrypted XML (Export-Clixml)
+5. Environment variables (for CI/CD)
+6. Client secrets (least secure, use only for development)
 
 ## Troubleshooting Common Issues
 
@@ -191,6 +230,24 @@ Basic Auth uses .NET `System.Net.Mail` namespace:
 - Paths must be absolute, not relative
 - Validate with: `Test-Path "C:\full\path\to\file.pdf"`
 - Files are base64-encoded for Graph API (OAuth mode)
+
+### Certificate Authentication Errors
+
+**"Certificate with thumbprint 'XXX' not found"**:
+- Check certificate exists: `Get-ChildItem Cert:\CurrentUser\My | Where-Object {$_.Thumbprint -eq "XXX"}`
+- Try LocalMachine store: `Get-ChildItem Cert:\LocalMachine\My`
+- Import if needed: `Import-PfxCertificate -FilePath cert.pfx -CertStoreLocation Cert:\CurrentUser\My`
+
+**"Client assertion contains an invalid signature"**:
+- Certificate mismatch between Azure AD and local cert
+- Verify thumbprint matches: Compare local cert thumbprint with Azure AD portal
+- Ensure certificate isn't expired
+- Re-upload .cer file to Azure AD if needed
+
+**"The certificate does not have a private key"**:
+- Certificate must include private key for authentication
+- Check: `(Get-ChildItem Cert:\CurrentUser\My\XXX).HasPrivateKey` should be True
+- Import PFX (includes private key) instead of CER (public only)
 
 ## PowerShell Version Requirements
 

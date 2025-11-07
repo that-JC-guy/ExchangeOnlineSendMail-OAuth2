@@ -39,6 +39,21 @@ $ClientId = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
 # IMPORTANT: Store this securely! Never commit to source control.
 $ClientSecret = "your-client-secret-here"
 
+# ============================================================================
+# CERTIFICATE-BASED AUTHENTICATION (RECOMMENDED for Production)
+# ============================================================================
+
+# Certificate authentication is MORE SECURE than client secrets
+# Choose ONE of the following methods:
+
+# Method 1: Certificate Thumbprint (from Windows Certificate Store)
+# Find with: Get-ChildItem Cert:\CurrentUser\My | Format-List Subject, Thumbprint
+$CertificateThumbprint = "A1B2C3D4E5F6789012345678901234567890ABCD"
+
+# Method 2: Certificate File Path (PFX file)
+$CertificatePath = "C:\SecureCerts\EmailSenderApp.pfx"
+$CertificatePassword = ConvertTo-SecureString "YourCertPassword" -AsPlainText -Force
+
 
 # ============================================================================
 # SMTP SETTINGS (Optional - defaults work for Exchange Online)
@@ -74,7 +89,7 @@ $DefaultRecipients = @{
     -Body "Hello World" `
     -Credential $Credential
 
-# Example 2: OAuth with Client Credentials
+# Example 2: OAuth with Client Secret
 .\Send-ExchangeEmail.ps1 `
     -From $SenderEmail `
     -To "recipient@example.com" `
@@ -85,7 +100,30 @@ $DefaultRecipients = @{
     -ClientId $ClientId `
     -ClientSecret $ClientSecret
 
-# Example 3: Using predefined recipient groups
+# Example 3: OAuth with Certificate (Thumbprint) - RECOMMENDED
+.\Send-ExchangeEmail.ps1 `
+    -From $SenderEmail `
+    -To "recipient@example.com" `
+    -Subject "OAuth Certificate Test" `
+    -Body "Sent via OAuth with Certificate" `
+    -UseOAuth `
+    -TenantId $TenantId `
+    -ClientId $ClientId `
+    -CertificateThumbprint $CertificateThumbprint
+
+# Example 4: OAuth with Certificate (File Path)
+.\Send-ExchangeEmail.ps1 `
+    -From $SenderEmail `
+    -To "recipient@example.com" `
+    -Subject "OAuth Certificate File Test" `
+    -Body "Sent via OAuth with Certificate File" `
+    -UseOAuth `
+    -TenantId $TenantId `
+    -ClientId $ClientId `
+    -CertificatePath $CertificatePath `
+    -CertificatePassword $CertificatePassword
+
+# Example 5: Using predefined recipient groups
 .\Send-ExchangeEmail.ps1 `
     -From $SenderEmail `
     -To $DefaultRecipients.IT_Team `
