@@ -1,0 +1,34 @@
+# Claude Code settings
+.claude/
+
+# Configuration files with credentials
+config.ps1
+credential.xml
+*.enc
+
+# Secrets and passwords
+*secret*
+*password*
+*.key
+
+# Log files
+*.log
+logs/
+
+# Temporary files
+*.tmp
+temp/
+
+# PowerShell transcripts
+PowerShell_transcript*.txt
+
+# Backup files
+*.bak
+*.backup
+
+# macOS
+.DS_Store
+
+# Windows
+Thumbs.db
+desktop.ini
